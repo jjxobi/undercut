@@ -1,15 +1,19 @@
-name: weekly refresh
+name: monthly refresh
 
 on:
   schedule:
-    - cron: "0 3 * * 1"
+    - cron: "0 3 1 * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: data-refresh
+  cancel-in-progress: false
+
 jobs:
-  refresh:
+  fetch:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
@@ -18,12 +22,50 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -e .
-      - run: python scripts/refresh.py
+      - name: pull this season's results and lap data
+        run: |
+          set -o pipefail
+          for attempt in 1 2; do
+            if python scripts/fetch_data.py | tee -a "$GITHUB_STEP_SUMMARY"; then
+              exit 0
+            fi
+            echo "fetch attempt $attempt failed" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$attempt" -lt 2 ]; then
+              echo "retrying in 10 minutes in case it's a transient block..."
+              sleep 600
+            fi
+          done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: processed-data
+          path: data/processed/
+          retention-days: 1
+
+  fit:
+    needs: fetch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          name: processed-data
+          path: data/processed/
+      - name: fit models and run the evaluation pass
+        run: |
+          set -o pipefail
+          python scripts/fit_models.py | tee -a "$GITHUB_STEP_SUMMARY"
       - name: commit updated data if it changed
         run: |
           git config user.name "Jesse O'Brien"
           git config user.email "jesob5@gmail.com"
           git add data/processed/
           git diff --cached --quiet && exit 0
-          git commit -m "weekly data refresh"
+          git commit -m "monthly data refresh"
           git push
