@@ -84,6 +84,41 @@ def test_load_race_session_raises_after_max_retries(monkeypatch):
     assert len(sleep_calls) == fastf1_source.MAX_RATE_LIMIT_RETRIES - 1
 
 
+def test_load_race_session_retries_on_network_error_then_succeeds(monkeypatch):
+    fake_session = _FakeSession(pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
+    calls = []
+    sleep_calls = []
+
+    def fake_get_session(season, round_number, identifier):
+        calls.append((season, round_number, identifier))
+        if len(calls) < 3:
+            raise fastf1_source.requests.exceptions.ConnectionError("blocked")
+        return fake_session
+
+    monkeypatch.setattr(fastf1_source.fastf1, "get_session", fake_get_session)
+    monkeypatch.setattr(fastf1_source.time, "sleep", lambda s: sleep_calls.append(s))
+
+    result = fastf1_source.load_race_session(2023, 5)
+
+    assert result is fake_session
+    assert len(calls) == 3
+    assert sleep_calls == [fastf1_source.NETWORK_RETRY_BACKOFF_SECONDS] * 2
+
+
+def test_load_race_session_raises_after_max_network_retries(monkeypatch):
+    def fake_get_session(season, round_number, identifier):
+        raise fastf1_source.requests.exceptions.ConnectionError("blocked")
+
+    monkeypatch.setattr(fastf1_source.fastf1, "get_session", fake_get_session)
+    sleep_calls = []
+    monkeypatch.setattr(fastf1_source.time, "sleep", lambda s: sleep_calls.append(s))
+
+    with pytest.raises(fastf1_source.requests.exceptions.ConnectionError):
+        fastf1_source.load_race_session(2023, 5)
+
+    assert len(sleep_calls) == fastf1_source.MAX_NETWORK_RETRIES - 1
+
+
 def test_load_race_session_does_not_retry_on_other_exceptions(monkeypatch):
     def fake_get_session(season, round_number, identifier):
         raise ValueError("some other failure")

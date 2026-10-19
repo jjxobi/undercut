@@ -5,11 +5,17 @@ from pathlib import Path
 
 import fastf1
 import pandas as pd
+import requests
 from fastf1.exceptions import RateLimitExceededError
 
 CACHE_DIR = Path("data/raw/fastf1_cache")
 RATE_LIMIT_BACKOFF_SECONDS = 65 * 60
 MAX_RATE_LIMIT_RETRIES = 3
+# a connection error/timeout from a CI runner is usually a transient block,
+# not a permanent outage -- worth a few short retries before giving up,
+# separately from the much longer rate-limit backoff above
+NETWORK_RETRY_BACKOFF_SECONDS = 30
+MAX_NETWORK_RETRIES = 3
 
 
 def enable_cache(cache_dir: Path = CACHE_DIR) -> None:
@@ -18,17 +24,23 @@ def enable_cache(cache_dir: Path = CACHE_DIR) -> None:
 
 
 def load_race_session(season: int, round_number: int):
-    attempt = 0
+    rate_limit_attempt = 0
+    network_attempt = 0
     while True:
         try:
             session = fastf1.get_session(season, round_number, "R")
             session.load(laps=True, weather=True, telemetry=False, messages=False)
             return session
         except RateLimitExceededError:
-            attempt += 1
-            if attempt >= MAX_RATE_LIMIT_RETRIES:
+            rate_limit_attempt += 1
+            if rate_limit_attempt >= MAX_RATE_LIMIT_RETRIES:
                 raise
             time.sleep(RATE_LIMIT_BACKOFF_SECONDS)
+        except requests.exceptions.RequestException:
+            network_attempt += 1
+            if network_attempt >= MAX_NETWORK_RETRIES:
+                raise
+            time.sleep(NETWORK_RETRY_BACKOFF_SECONDS)
 
 
 def laps_frame(session, season: int, round_number: int) -> pd.DataFrame:
