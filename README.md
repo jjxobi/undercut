@@ -143,10 +143,14 @@ uncertain race (deterministic vs. stochastic, priced on scenarios neither
 one optimized against) and the headline regret-captured stat above.
 
 to re-pull the current season's data and re-fit everything in one pass
-(past seasons don't change, so this is what the weekly refresh runs; pass
+(past seasons don't change, so this is what the monthly refresh runs; pass
 `--seasons` explicitly for a wider rebuild):
 
     python scripts/refresh.py
+
+the fetch and the fit are also two separate scripts (`scripts/fetch_data.py`,
+`scripts/fit_models.py`), which is how the CI workflow runs them so a flaky
+fit doesn't force re-pulling data that already came back clean.
 
 ## deployment
 
@@ -166,9 +170,12 @@ how it's wired:
   site (`npm run build`, `dist/`), with the Vercel project's "Root
   Directory" pointed at `studio/` and `VITE_API_BASE_URL` set to the
   Render URL above.
-- `.github/workflows/refresh.yml` re-runs `scripts/refresh.py` on a weekly
-  cron, scoped to just the current season, and commits `data/processed/`
-  if anything changed, so a redeploy picks up a fresh fit automatically.
+- `.github/workflows/refresh.yml` re-pulls just the current season and
+  re-fits everything on a monthly cron, in a fetch job and a fit job so a
+  flaky fit doesn't force a re-fetch, and commits `data/processed/` if
+  anything changed, so a redeploy picks up a fresh fit automatically. It
+  also keeps a running history of each fit's regret metrics and refuses to
+  ship one that comes in far worse than the recent trend.
 - `.github/workflows/ci.yml` runs the backend (`ruff`, `pytest`) and
   frontend (`tsc`, `vitest`, `npm run build`) checks on every push and PR.
 
