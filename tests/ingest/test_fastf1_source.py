@@ -30,6 +30,20 @@ def test_enable_cache_creates_dir_and_calls_fastf1(tmp_path, monkeypatch):
     assert calls == [str(cache_dir)]
 
 
+def test_enable_cache_turns_off_fastf1s_catch_all_error_handling(tmp_path, monkeypatch):
+    # fastf1 normally swallows any failure in an individual data loader
+    # (a dropped connection, a blocked request) into a logged warning and
+    # leaves that data simply unloaded, which hides the real error from
+    # anything trying to retry on it. LoggingManager.debug = True disables
+    # that so a real failure actually raises and can be retried on.
+    monkeypatch.setattr(fastf1_source.fastf1.Cache, "enable_cache", lambda path: None)
+    monkeypatch.setattr(fastf1_source.fastf1.logger.LoggingManager, "debug", False)
+
+    fastf1_source.enable_cache(tmp_path / "fastf1_cache")
+
+    assert fastf1_source.fastf1.logger.LoggingManager.debug is True
+
+
 def test_load_race_session_calls_get_session_and_load(monkeypatch):
     fake_session = _FakeSession(pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
     calls = []

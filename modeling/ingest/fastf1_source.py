@@ -21,6 +21,12 @@ MAX_NETWORK_RETRIES = 3
 def enable_cache(cache_dir: Path = CACHE_DIR) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     fastf1.Cache.enable_cache(str(cache_dir))
+    # fastf1 normally catches any failure inside an individual data loader
+    # (session info, timing data, weather, ...) and downgrades it to a
+    # logged warning, leaving that data simply unloaded instead of raising --
+    # which was hiding a real, retryable failure from load_race_session
+    # below. this turns that off so a genuine failure actually raises.
+    fastf1.logger.LoggingManager.debug = True
 
 
 def load_race_session(season: int, round_number: int):
