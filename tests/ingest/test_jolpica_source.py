@@ -170,6 +170,88 @@ def test_get_json_retries_on_429_then_succeeds(tmp_path, monkeypatch):
     assert len(sleeps) == 1
 
 
+EMPTY_PAYLOAD = {"MRData": {"total": "0", "RaceTable": {"Races": []}}}
+
+
+def test_get_json_retries_empty_payload_then_does_not_cache_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(jolpica_source, "CACHE_DIR", tmp_path)
+    calls = []
+    sleeps = []
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        return _FakeResponse(EMPTY_PAYLOAD, status_code=200)
+
+    monkeypatch.setattr(jolpica_source.requests, "get", fake_get)
+    monkeypatch.setattr(jolpica_source.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    max_retries = 5
+    payload = jolpica_source._get_json("2023.json", "schedule_2023")
+
+    assert payload == EMPTY_PAYLOAD
+    assert len(calls) == max_retries + 1
+    assert len(sleeps) == max_retries
+    assert not (tmp_path / "schedule_2023.json").exists()
+
+
+def test_get_json_caches_a_non_empty_payload_after_an_initial_empty_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(jolpica_source, "CACHE_DIR", tmp_path)
+    calls = []
+    sleeps = []
+
+    responses = [
+        _FakeResponse(EMPTY_PAYLOAD, status_code=200),
+        _FakeResponse(SCHEDULE_PAYLOAD, status_code=200),
+    ]
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        return responses[len(calls) - 1]
+
+    monkeypatch.setattr(jolpica_source.requests, "get", fake_get)
+    monkeypatch.setattr(jolpica_source.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    payload = jolpica_source._get_json("2023.json", "schedule_2023")
+
+    assert payload == SCHEDULE_PAYLOAD
+    assert len(calls) == 2
+    assert len(sleeps) == 1
+    assert (tmp_path / "schedule_2023.json").exists()
+
+
+def test_race_results_warns_on_empty_payload(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(jolpica_source, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(
+        jolpica_source.requests, "get", lambda url, timeout: _FakeResponse(EMPTY_PAYLOAD)
+    )
+    monkeypatch.setattr(jolpica_source.time, "sleep", lambda seconds: None)
+
+    results = jolpica_source.race_results(2023, 7)
+
+    assert results == []
+    warning = capsys.readouterr().out
+    assert "2023" in warning
+    assert "7" in warning
+
+
+def test_season_schedule_still_caches_a_normal_payload(tmp_path, monkeypatch):
+    monkeypatch.setattr(jolpica_source, "CACHE_DIR", tmp_path)
+    calls = []
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        return _FakeResponse(SCHEDULE_PAYLOAD)
+
+    monkeypatch.setattr(jolpica_source.requests, "get", fake_get)
+
+    races = jolpica_source.season_schedule(2023)
+
+    assert races[0]["raceName"] == "Bahrain Grand Prix"
+    assert calls == ["https://api.jolpi.ca/ergast/f1/2023.json"]
+    assert (tmp_path / "schedule_2023.json").exists()
+    assert json.loads((tmp_path / "schedule_2023.json").read_text()) == SCHEDULE_PAYLOAD
+
+
 def test_get_json_exhausts_retries_and_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(jolpica_source, "CACHE_DIR", tmp_path)
     calls = []
