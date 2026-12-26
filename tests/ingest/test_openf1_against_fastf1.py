@@ -1,9 +1,13 @@
 """Compares openf1 derived 2026 laps against the committed fastf1 2026 data.
 
-2026 is the season being switched over, and it is the one round committed
-under fastf1 that openf1 can also produce, so it is the one chance to see
-whether the openf1 mapping agrees with the data every model was fitted on.
-Hits the live api, so it is deselected unless asked for:
+Formula 1 moved its live timing archive behind a paid subscription, so
+fastf1 can no longer fetch new sessions. The committed data holds 2026
+rounds 1 to 12, fetched with fastf1 before that happened, while openf1
+covers 2023 onward and can produce all 23 rounds of 2026. The two sources
+overlap on rounds 1 to 12, which is what makes this comparison possible;
+round 1 is the round this test uses to check whether the openf1 mapping
+agrees with the data the models were fitted on. Hits the live api, so it
+is deselected unless asked for:
 
     pytest -m network tests/ingest/test_openf1_against_fastf1.py -v
 """
