@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
 import requests
 
 from modeling.ingest.http_retry import retry_delay_seconds
@@ -48,3 +50,57 @@ def _get_json(path: str, cache_key: str, refresh: bool = False) -> list[dict]:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(json.dumps(payload))
     return payload
+
+
+SESSION_FEEDS = ("laps", "stints", "pit", "weather", "race_control", "position", "drivers")
+
+
+class SessionNotFound(RuntimeError):
+    """No openf1 race session falls on the round's date."""
+
+
+@dataclass
+class RaceSession:
+    session_key: int
+    date_start: pd.Timestamp
+    laps: list[dict]
+    stints: list[dict]
+    pit: list[dict]
+    weather: list[dict]
+    race_control: list[dict]
+    position: list[dict]
+    drivers: list[dict]
+
+
+def load_race_session(
+    season: int, round_number: int, race_date: str, refresh: bool = False
+) -> RaceSession:
+    """Fetch every feed for one race, keyed off the round's date."""
+    if season < FIRST_SEASON:
+        raise ValueError(
+            f"openf1 has no data before {FIRST_SEASON}, so season {season} cannot be "
+            "fetched from it"
+        )
+
+    sessions = _get_json(
+        f"sessions?year={season}&session_name=Race", f"sessions_{season}", refresh=refresh
+    )
+    wanted = pd.Timestamp(race_date).date()
+    matching = [s for s in sessions if pd.Timestamp(s["date_start"]).date() == wanted]
+    if not matching:
+        raise SessionNotFound(
+            f"no openf1 race session on {race_date} for {season} round {round_number}"
+        )
+
+    session_key = int(matching[0]["session_key"])
+    feeds = {
+        feed: _get_json(
+            f"{feed}?session_key={session_key}", f"{feed}_{session_key}", refresh=refresh
+        )
+        for feed in SESSION_FEEDS
+    }
+    return RaceSession(
+        session_key=session_key,
+        date_start=pd.Timestamp(matching[0]["date_start"]),
+        **feeds,
+    )

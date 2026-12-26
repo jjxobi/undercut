@@ -1,5 +1,6 @@
 import json
 
+import pandas as pd
 import pytest
 import requests
 
@@ -116,3 +117,73 @@ def test_get_json_throttles_between_requests(tmp_path, monkeypatch):
     openf1_source._get_json("stints?session_key=1", "s")
 
     assert slept and slept[0] == pytest.approx(1.1, abs=0.01)
+
+
+SESSIONS_PAYLOAD = [
+    {"session_key": 11234, "session_name": "Race", "year": 2026,
+     "date_start": "2026-03-08T04:00:00+00:00", "circuit_short_name": "Melbourne"},
+    {"session_key": 11245, "session_name": "Race", "year": 2026,
+     "date_start": "2026-03-15T07:00:00+00:00", "circuit_short_name": "Shanghai"},
+]
+
+
+def _payload_for(path):
+    if path.startswith("sessions"):
+        return SESSIONS_PAYLOAD
+    if path.startswith("stints"):
+        return STINTS_PAYLOAD
+    return []
+
+
+def test_load_race_session_matches_the_round_by_date(tmp_path, monkeypatch):
+    # openf1 keys sessions by session_key, and list order cannot be trusted
+    # across a cancelled or rescheduled round, so the race date is the key
+    monkeypatch.setattr(openf1_source, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(
+        openf1_source, "_get_json",
+        lambda path, cache_key, refresh=False: _payload_for(path),
+    )
+
+    session = openf1_source.load_race_session(2026, 2, "2026-03-15")
+
+    assert session.session_key == 11245
+    assert session.date_start == pd.Timestamp("2026-03-15T07:00:00+00:00")
+
+
+def test_load_race_session_fetches_every_feed_it_needs(tmp_path, monkeypatch):
+    monkeypatch.setattr(openf1_source, "CACHE_DIR", tmp_path)
+    requested = []
+
+    def fake_get_json(path, cache_key, refresh=False):
+        requested.append(path.split("?")[0])
+        return _payload_for(path)
+
+    monkeypatch.setattr(openf1_source, "_get_json", fake_get_json)
+
+    session = openf1_source.load_race_session(2026, 1, "2026-03-08")
+
+    assert requested[0] == "sessions"
+    assert set(requested[1:]) == {
+        "laps", "stints", "pit", "weather", "race_control", "position", "drivers"
+    }
+    assert session.stints == STINTS_PAYLOAD
+
+
+def test_load_race_session_raises_when_no_session_matches_the_date(tmp_path, monkeypatch):
+    monkeypatch.setattr(openf1_source, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(
+        openf1_source, "_get_json",
+        lambda path, cache_key, refresh=False: _payload_for(path),
+    )
+
+    with pytest.raises(openf1_source.SessionNotFound, match="2026-04-01"):
+        openf1_source.load_race_session(2026, 3, "2026-04-01")
+
+
+def test_load_race_session_refuses_a_season_openf1_does_not_cover(tmp_path, monkeypatch):
+    # openf1 has nothing before 2023, and a silent empty frame there would
+    # look like a failed fetch rather than a source that was never going to work
+    monkeypatch.setattr(openf1_source, "CACHE_DIR", tmp_path)
+
+    with pytest.raises(ValueError, match="2023"):
+        openf1_source.load_race_session(2019, 1, "2019-03-17")
