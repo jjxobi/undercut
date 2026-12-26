@@ -204,3 +204,220 @@ def test_load_race_session_refuses_a_season_openf1_does_not_cover(tmp_path, monk
 
     with pytest.raises(ValueError, match="2023"):
         openf1_source.load_race_session(2019, 1, "2019-03-17")
+
+
+LAPS_START = pd.Timestamp("2026-03-08T04:00:00+00:00")
+
+
+def _lap(driver_number, lap_number, offset, duration, sectors, is_pit_out_lap=False):
+    return {
+        "driver_number": driver_number,
+        "lap_number": lap_number,
+        "date_start": (LAPS_START + pd.Timedelta(seconds=offset)).isoformat(),
+        "lap_duration": duration,
+        "duration_sector_1": sectors[0],
+        "duration_sector_2": sectors[1],
+        "duration_sector_3": sectors[2],
+        "is_pit_out_lap": is_pit_out_lap,
+    }
+
+
+def _session(**overrides):
+    base = {
+        "session_key": 11234,
+        "date_start": LAPS_START,
+        "laps": [
+            _lap(1, 1, 0, 96.0, (40.0, 18.0, 38.0)),
+            _lap(1, 2, 96, 95.0, (39.5, 18.0, 37.5)),
+        ],
+        "stints": [
+            {"driver_number": 1, "stint_number": 1, "lap_start": 1, "lap_end": 2,
+             "compound": "MEDIUM", "tyre_age_at_start": 0},
+        ],
+        "pit": [],
+        "weather": [],
+        "race_control": [
+            {"date": LAPS_START.isoformat(), "category": "SessionStatus",
+             "message": "SESSION STARTED", "flag": None, "scope": None, "sector": None},
+        ],
+        "position": [
+            {"date": LAPS_START.isoformat(), "driver_number": 1, "position": 3},
+        ],
+        "drivers": [{"driver_number": 1, "name_acronym": "VER"}],
+    }
+    base.update(overrides)
+    return openf1_source.RaceSession(**base)
+
+
+def test_laps_frame_maps_the_core_columns():
+    frame = openf1_source.laps_frame(_session(), 2026, 1)
+
+    first = frame.iloc[0]
+    assert list(frame.columns)[:4] == ["Season", "Round", "Driver", "LapNumber"]
+    assert first["Season"] == 2026
+    assert first["Round"] == 1
+    assert first["Driver"] == "VER"
+    assert first["LapTime"] == pd.Timedelta(seconds=96.0)
+    assert first["LapStartTime"] == pd.Timedelta(0)
+    assert first["Time"] == pd.Timedelta(seconds=96.0)
+
+
+def test_laps_frame_counts_tyre_life_including_the_current_lap():
+    # accurate_laps requires TyreLife of at least 1, so a fresh tyre's first
+    # lap is 1, not 0
+    frame = openf1_source.laps_frame(_session(), 2026, 1)
+
+    assert list(frame["TyreLife"]) == [1, 2]
+    assert list(frame["Compound"]) == ["MEDIUM", "MEDIUM"]
+    assert list(frame["Stint"]) == [1, 1]
+
+
+def test_laps_frame_carries_a_used_tyres_age_into_the_stint():
+    session = _session(stints=[
+        {"driver_number": 1, "stint_number": 2, "lap_start": 1, "lap_end": 2,
+         "compound": "HARD", "tyre_age_at_start": 6},
+    ])
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert list(frame["TyreLife"]) == [7, 8]
+
+
+def test_laps_frame_puts_the_pit_in_on_the_stop_lap_and_the_out_on_the_next():
+    # fastf1's convention, which pit_stops_frame relies on when it shifts the
+    # out time back by one to land both on a single stop row
+    session = _session(
+        laps=[
+            _lap(1, 1, 0, 96.0, (40.0, 18.0, 38.0)),
+            _lap(1, 2, 96, 120.0, (40.0, 42.0, 38.0)),
+            _lap(1, 3, 216, 97.0, (40.0, 19.0, 38.0), is_pit_out_lap=True),
+        ],
+        stints=[
+            {"driver_number": 1, "stint_number": 1, "lap_start": 1, "lap_end": 2,
+             "compound": "MEDIUM", "tyre_age_at_start": 0},
+            {"driver_number": 1, "stint_number": 2, "lap_start": 3, "lap_end": 3,
+             "compound": "HARD", "tyre_age_at_start": 0},
+        ],
+        pit=[{
+            "driver_number": 1, "lap_number": 2, "pit_duration": 20.0,
+            "date": (LAPS_START + pd.Timedelta(seconds=190)).isoformat(),
+        }],
+    )
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert frame.loc[frame["LapNumber"] == 2, "PitInTime"].iloc[0] == pd.Timedelta(seconds=190)
+    assert pd.isna(frame.loc[frame["LapNumber"] == 2, "PitOutTime"].iloc[0])
+    assert frame.loc[frame["LapNumber"] == 3, "PitOutTime"].iloc[0] == pd.Timedelta(seconds=210)
+
+
+def test_laps_frame_marks_pit_laps_as_not_accurate():
+    session = _session(
+        laps=[
+            _lap(1, 1, 0, 96.0, (40.0, 18.0, 38.0)),
+            _lap(1, 2, 96, 120.0, (40.0, 42.0, 38.0)),
+            _lap(1, 3, 216, 97.0, (40.0, 19.0, 38.0), is_pit_out_lap=True),
+        ],
+        stints=[
+            {"driver_number": 1, "stint_number": 1, "lap_start": 1, "lap_end": 3,
+             "compound": "MEDIUM", "tyre_age_at_start": 0},
+        ],
+        pit=[{
+            "driver_number": 1, "lap_number": 2, "pit_duration": 20.0,
+            "date": (LAPS_START + pd.Timedelta(seconds=190)).isoformat(),
+        }],
+    )
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    # lap 1 is the standing start, lap 2 is the in-lap, lap 3 the out-lap
+    assert list(frame["IsAccurate"]) == [False, False, False]
+
+
+def test_laps_frame_marks_a_lap_with_a_missing_sector_as_not_accurate():
+    session = _session(laps=[
+        _lap(1, 1, 0, 96.0, (40.0, 18.0, 38.0)),
+        _lap(1, 2, 96, 95.0, (39.5, None, 37.5)),
+    ])
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    # lap 1 is the standing start; lap 2 is missing a sector time
+    assert list(frame["IsAccurate"]) == [False, False]
+
+
+def test_laps_frame_marks_the_standing_start_lap_as_not_accurate():
+    # lap 1 begins on the grid, so its start time is not a flying lap start.
+    # fastf1 excludes it, and checking against the committed 2026 round 1 data
+    # showed this accounts for 20 of the laps it drops
+    frame = openf1_source.laps_frame(_session(), 2026, 1)
+
+    assert list(frame["LapNumber"]) == [1, 2]
+    assert list(frame["IsAccurate"]) == [False, True]
+
+
+def test_laps_frame_takes_position_from_the_last_update_before_the_lap_ended():
+    session = _session(position=[
+        {"date": LAPS_START.isoformat(), "driver_number": 1, "position": 3},
+        {"date": (LAPS_START + pd.Timedelta(seconds=150)).isoformat(),
+         "driver_number": 1, "position": 2},
+    ])
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert list(frame["Position"]) == [3, 2]
+
+
+def test_laps_frame_tolerates_a_null_lap_start_time_in_the_position_merge():
+    # a null date_start makes LapStartTime and Time both NaT, and
+    # merge_asof raises on a NaT join key, so that row has to be excluded
+    # from the merge and restored afterwards rather than crash the join
+    session = _session(
+        laps=[
+            _lap(1, 1, 0, 96.0, (40.0, 18.0, 38.0)),
+            {**_lap(1, 2, 96, 95.0, (39.5, 18.0, 37.5)), "date_start": None},
+        ],
+        position=[
+            {"date": LAPS_START.isoformat(), "driver_number": 1, "position": 3},
+            {"date": (LAPS_START + pd.Timedelta(seconds=150)).isoformat(),
+             "driver_number": 1, "position": 2},
+        ],
+    )
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert len(frame) == 2
+    assert frame.loc[frame["LapNumber"] == 1, "Position"].iloc[0] == 3
+    assert pd.isna(frame.loc[frame["LapNumber"] == 2, "Position"].iloc[0])
+
+
+def test_laps_frame_puts_a_green_lap_at_exactly_one():
+    # accurate_laps tests TrackStatus == "1" exactly, so anything else here
+    # silently drops the lap from the degradation fit
+    frame = openf1_source.laps_frame(_session(), 2026, 1)
+
+    assert list(frame["TrackStatus"]) == ["1", "1"]
+
+
+def test_laps_frame_records_a_hazard_on_the_lap_it_started():
+    session = _session(race_control=[
+        {"date": LAPS_START.isoformat(), "category": "SessionStatus",
+         "message": "SESSION STARTED", "flag": None, "scope": None, "sector": None},
+        {"date": (LAPS_START + pd.Timedelta(seconds=120)).isoformat(),
+         "category": "SafetyCar", "message": "VSC DEPLOYED",
+         "flag": None, "scope": None, "sector": None},
+    ])
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert list(frame["TrackStatus"]) == ["1", "16"]
+
+
+def test_laps_frame_drops_a_driver_with_no_acronym():
+    # a laps row that cannot be keyed to a driver code cannot be joined
+    # against results, and position_gap merges on exactly that
+    session = _session(drivers=[])
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert len(frame) == 0

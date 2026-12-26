@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from modeling.ingest import openf1_track_status
 from modeling.ingest.http_retry import retry_delay_seconds
 
 BASE_URL = "https://api.openf1.org/v1"
@@ -104,3 +105,189 @@ def load_race_session(
         date_start=pd.Timestamp(matching[0]["date_start"]),
         **feeds,
     )
+
+
+LAP_COLUMNS = [
+    "Season", "Round", "Driver", "LapNumber", "LapTime", "LapStartTime", "Time",
+    "Stint", "Compound", "TyreLife", "PitInTime", "PitOutTime", "Position",
+    "TrackStatus", "IsAccurate",
+]
+
+
+def _seconds_to_timedelta(values) -> pd.Series:
+    return pd.to_timedelta(pd.to_numeric(values, errors="coerce"), unit="s")
+
+
+def laps_frame(session: RaceSession, season: int, round_number: int) -> pd.DataFrame:
+    laps = pd.DataFrame(session.laps)
+    if laps.empty:
+        return pd.DataFrame()
+
+    acronyms = {
+        int(d["driver_number"]): d["name_acronym"]
+        for d in session.drivers
+        if d.get("name_acronym")
+    }
+    laps["Driver"] = laps["driver_number"].map(acronyms)
+    laps = laps.dropna(subset=["Driver"]).copy()
+    if laps.empty:
+        return pd.DataFrame()
+
+    laps["Season"] = season
+    laps["Round"] = round_number
+    laps["LapNumber"] = laps["lap_number"].astype(int)
+    laps["LapTime"] = _seconds_to_timedelta(laps["lap_duration"])
+    # openf1 mixes timestamps with and without fractional seconds in the same
+    # feed, which makes pandas infer a format from the first row and then
+    # raise partway through a real race, so the format is pinned explicitly.
+    laps["LapStartTime"] = (
+        pd.to_datetime(laps["date_start"], utc=True, format="ISO8601") - session.date_start
+    )
+    laps["Time"] = laps["LapStartTime"] + laps["LapTime"]
+
+    laps = _add_stint_columns(laps, session.stints)
+    laps = _add_pit_columns(laps, session.pit, session.date_start)
+    laps = _add_position(laps, session.position, session.date_start)
+    laps = _add_track_status(laps, session.race_control, session.date_start)
+    laps = _add_is_accurate(laps)
+
+    return laps[LAP_COLUMNS].sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+
+
+def _add_stint_columns(laps: pd.DataFrame, stints: list[dict]) -> pd.DataFrame:
+    """Assign stint, compound and tyre age, realigned to fastf1's boundaries.
+
+    openf1's lap_start is the in-lap of the stop that created the stint. that
+    lap was driven on the old tyre, and fastf1 keeps it with the previous
+    stint, opening the new one on the out-lap. taking openf1's ranges as they
+    come puts the new compound on the in-lap and restarts tyre age a lap
+    early, which hands the degradation model a lap it reads as fresh-tyre when
+    it was actually run on worn rubber.
+
+    checked against the committed 2026 round 1 laps, all 1006 of them: with
+    this realignment, stint number, compound and tyre age each agree with the
+    fastf1 data exactly. without it, tyre age was right on 27% of laps.
+    """
+    laps["Stint"] = pd.NA
+    laps["Compound"] = pd.NA
+    laps["TyreLife"] = pd.NA
+
+    by_driver: dict = {}
+    for stint in stints:
+        by_driver.setdefault(stint["driver_number"], []).append(stint)
+
+    for driver_number, driver_stints in by_driver.items():
+        driver_stints = sorted(driver_stints, key=lambda s: s["stint_number"])
+        driver_laps = laps["driver_number"] == driver_number
+        if not driver_laps.any():
+            continue
+        final_lap = int(laps.loc[driver_laps, "LapNumber"].max())
+
+        for index, stint in enumerate(driver_stints):
+            start = 1 if index == 0 else int(stint["lap_start"]) + 1
+            is_last = index + 1 == len(driver_stints)
+            end = final_lap if is_last else int(driver_stints[index + 1]["lap_start"])
+            if start > end:
+                continue
+
+            in_stint = driver_laps & laps["LapNumber"].between(start, end)
+            laps.loc[in_stint, "Stint"] = stint["stint_number"]
+            laps.loc[in_stint, "Compound"] = stint["compound"]
+            # tyre_age_at_start counts laps already on the tyre, and fastf1
+            # counts the current lap, so a fresh tyre's first lap is 1
+            laps.loc[in_stint, "TyreLife"] = (
+                (stint["tyre_age_at_start"] or 0)
+                + (laps.loc[in_stint, "LapNumber"] - start)
+                + 1
+            )
+    return laps
+
+
+def _add_pit_columns(laps: pd.DataFrame, pit: list[dict], session_start) -> pd.DataFrame:
+    laps["PitInTime"] = pd.Series(pd.NaT, index=laps.index, dtype="timedelta64[ns]")
+    laps["PitOutTime"] = pd.Series(pd.NaT, index=laps.index, dtype="timedelta64[ns]")
+    for stop in pit:
+        entered = pd.Timestamp(stop["date"]) - session_start
+        same_driver = laps["driver_number"] == stop["driver_number"]
+        laps.loc[same_driver & (laps["LapNumber"] == stop["lap_number"]), "PitInTime"] = entered
+        laps.loc[
+            same_driver & (laps["LapNumber"] == stop["lap_number"] + 1), "PitOutTime"
+        ] = entered + pd.Timedelta(seconds=stop.get("pit_duration") or 0)
+    return laps
+
+
+def _add_position(laps: pd.DataFrame, position: list[dict], session_start) -> pd.DataFrame:
+    if not position:
+        laps["Position"] = pd.NA
+        return laps
+
+    updates = pd.DataFrame(position)
+    updates["Time"] = (
+        pd.to_datetime(updates["date"], utc=True, format="ISO8601") - session_start
+    )
+    updates = updates.sort_values("Time")
+
+    # a null date_start upstream makes Time NaT, and merge_asof raises if its
+    # join key contains one, so those rows sit out the merge and come back
+    # afterwards with no position rather than taking down the whole join.
+    has_time = laps["Time"].notna()
+    timed = laps[has_time]
+    untimed = laps[~has_time].copy()
+    untimed["Position"] = pd.NA
+
+    merged = pd.merge_asof(
+        timed.sort_values("Time"),
+        updates[["Time", "driver_number", "position"]],
+        on="Time",
+        by="driver_number",
+        direction="backward",
+    )
+    merged["Position"] = merged["position"]
+    merged = merged.drop(columns=["position"])
+
+    return pd.concat([merged, untimed], ignore_index=True)
+
+
+def _add_track_status(laps: pd.DataFrame, race_control: list[dict], session_start) -> pd.DataFrame:
+    timeline = openf1_track_status.status_timeline(race_control, session_start)
+    laps["TrackStatus"] = [
+        openf1_track_status.codes_for_window(timeline, start, end)
+        for start, end in zip(laps["LapStartTime"], laps["Time"], strict=True)
+    ]
+    return laps
+
+
+def _add_is_accurate(laps: pd.DataFrame) -> pd.DataFrame:
+    """Rebuild fastf1's IsAccurate from the parts openf1 gives.
+
+    fastf1 means by it that the lap's start and end are known and the time is
+    not distorted by a pit stop or missing data. that maps onto: a lap time,
+    all three sector times, neither an in-lap nor an out-lap, and not the
+    standing-start first lap, whose start time is not a flying lap start.
+
+    checked against the committed 2026 round 1 laps. this column alone agrees
+    with fastf1 on 90% of laps, because fastf1 also drops most laps run under
+    a virtual safety car. that gap does not reach the models: accurate_laps
+    requires green track status as well, which removes those same laps. on the
+    composite filter, the one that decides what the degradation model is fitted
+    on, the two sources agree on 99.0%, 836 laps against 834.
+
+    there is deliberately no tolerance on the sector sum. across every lap
+    fastf1 called accurate, openf1's lap_duration equalled its sector sum
+    exactly, so a magnitude threshold would be a constant invented to guard a
+    case the feed does not produce. a missing sector still fails the notna
+    check below.
+    """
+    sector_sum = sum(
+        _seconds_to_timedelta(laps[f"duration_sector_{n}"]).dt.total_seconds()
+        for n in (1, 2, 3)
+    )
+
+    laps["IsAccurate"] = (
+        laps["LapTime"].dt.total_seconds().notna()
+        & sector_sum.notna()
+        & ~laps["is_pit_out_lap"].fillna(False).astype(bool)
+        & laps["PitInTime"].isna()
+        & (laps["LapNumber"] > 1)
+    )
+    return laps
