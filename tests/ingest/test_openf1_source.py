@@ -120,6 +120,8 @@ def test_get_json_throttles_between_requests(tmp_path, monkeypatch):
 
 
 SESSIONS_PAYLOAD = [
+    {"session_key": 11261, "session_name": "Race", "year": 2026,
+     "date_start": "2026-04-12T15:00:00+00:00", "circuit_short_name": "Sakhir"},
     {"session_key": 11234, "session_name": "Race", "year": 2026,
      "date_start": "2026-03-08T04:00:00+00:00", "circuit_short_name": "Melbourne"},
     {"session_key": 11245, "session_name": "Race", "year": 2026,
@@ -148,6 +150,21 @@ def test_load_race_session_matches_the_round_by_date(tmp_path, monkeypatch):
 
     assert session.session_key == 11245
     assert session.date_start == pd.Timestamp("2026-03-15T07:00:00+00:00")
+
+
+def test_load_race_session_ignores_a_stub_session_that_never_ran(tmp_path, monkeypatch):
+    # openf1 keeps sessions for races that were cancelled or moved, and they
+    # sit in the list ahead of real rounds, so the first entry is not round 1
+    monkeypatch.setattr(openf1_source, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(
+        openf1_source, "_get_json",
+        lambda path, cache_key, refresh=False: _payload_for(path),
+    )
+
+    session = openf1_source.load_race_session(2026, 1, "2026-03-08")
+
+    assert session.session_key == 11234
+    assert session.session_key != 11261
 
 
 def test_load_race_session_fetches_every_feed_it_needs(tmp_path, monkeypatch):
