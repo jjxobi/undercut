@@ -55,7 +55,9 @@ def build(seasons: list[int], refresh: bool = False) -> dict[str, pd.DataFrame]:
                 )
 
             try:
-                session = source.load_race_session(season, round_number, race["date"])
+                session = source.load_race_session(
+                    season, round_number, race["date"], refresh=refresh
+                )
                 laps = source.laps_frame(session, season, round_number)
                 status = source.track_status_frame(session, season, round_number)
                 weather = source.weather_frame(session, season, round_number)

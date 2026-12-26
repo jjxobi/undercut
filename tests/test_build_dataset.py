@@ -29,11 +29,11 @@ def _patch_pipeline(monkeypatch):
     fake_session = SimpleNamespace()
     monkeypatch.setattr(
         build_dataset.fastf1_source, "load_race_session",
-        lambda season, rnd, race_date=None: fake_session,
+        lambda season, rnd, race_date=None, refresh=False: fake_session,
     )
     monkeypatch.setattr(
         build_dataset.openf1_source, "load_race_session",
-        lambda season, rnd, race_date: fake_session,
+        lambda season, rnd, race_date, refresh=False: fake_session,
     )
     laps = pd.DataFrame({"Season": [2023], "Round": [1], "Driver": ["VER"], "Stint": [1],
                           "Compound": ["MEDIUM"], "LapNumber": [1],
@@ -112,7 +112,7 @@ def test_build_skips_failed_session_but_keeps_schedule_and_results(monkeypatch, 
         lambda season, refresh=False: TWO_ROUND_SCHEDULE,
     )
 
-    def failing_load_race_session(season, round_number, race_date=None):
+    def failing_load_race_session(season, round_number, race_date=None, refresh=False):
         if round_number == 2:
             raise RuntimeError("session data unavailable")
         return SimpleNamespace()
@@ -145,7 +145,7 @@ def test_build_skips_race_when_laps_frame_fails_after_session_loads(monkeypatch,
     # frame accessor touches the session.
     monkeypatch.setattr(
         build_dataset.fastf1_source, "load_race_session",
-        lambda season, round_number, race_date=None: SimpleNamespace(),
+        lambda season, round_number, race_date=None, refresh=False: SimpleNamespace(),
     )
 
     def failing_laps_frame(session, season, round_number):
@@ -202,6 +202,22 @@ def test_merge_and_write_tables_writes_fresh_when_no_existing_file(tmp_path):
 
     result = pd.read_parquet(tmp_path / "laps.parquet")
     assert result["Value"].tolist() == ["new-2026"]
+
+
+def test_build_passes_refresh_through_to_load_race_session(monkeypatch):
+    # a local re-fetch must bypass openf1's cached session list too, or new
+    # rounds resolve against a stale one and get skipped as not found
+    _patch_pipeline(monkeypatch)
+    seen = []
+    monkeypatch.setattr(
+        build_dataset.openf1_source, "load_race_session",
+        lambda season, rnd, race_date, refresh=False: seen.append(refresh)
+        or SimpleNamespace(),
+    )
+
+    build_dataset.build([2026], refresh=True)
+
+    assert seen == [True]
 
 
 def test_build_uses_openf1_from_2026():
