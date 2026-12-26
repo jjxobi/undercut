@@ -44,6 +44,16 @@ def test_enable_cache_turns_off_fastf1s_catch_all_error_handling(tmp_path, monke
     assert fastf1_source.fastf1.logger.LoggingManager.debug is True
 
 
+def test_prepare_checks_the_sign_in_before_touching_the_cache(monkeypatch):
+    order = []
+    monkeypatch.setattr(fastf1_source, "check_livetiming_auth", lambda: order.append("auth"))
+    monkeypatch.setattr(fastf1_source, "enable_cache", lambda: order.append("cache"))
+
+    fastf1_source.prepare()
+
+    assert order == ["auth", "cache"]
+
+
 def test_load_race_session_calls_get_session_and_load(monkeypatch):
     fake_session = _FakeSession(pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
     calls = []

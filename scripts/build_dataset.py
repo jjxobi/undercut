@@ -6,19 +6,27 @@ from pathlib import Path
 import pandas as pd
 
 from modeling import config
-from modeling.ingest import fastf1_source, jolpica_source, lap_tables
+from modeling.ingest import fastf1_source, jolpica_source, lap_tables, openf1_source
 
 PROCESSED_DIR = Path("data/processed")
 
+# formula 1 put the live timing archive behind a paid subscription, so from
+# 2026 the lap data comes from openf1 instead. earlier seasons stay as they
+# were fetched, and openf1 has nothing before 2023 anyway.
+OPENF1_FIRST_SEASON = 2026
+
+
+def _source_for_season(season: int):
+    return openf1_source if season >= OPENF1_FIRST_SEASON else fastf1_source
+
 
 def build(seasons: list[int], refresh: bool = False) -> dict[str, pd.DataFrame]:
-    fastf1_source.check_livetiming_auth()
-    fastf1_source.enable_cache()
-
     laps_parts, status_parts, weather_parts = [], [], []
     stint_parts, pit_parts, schedule_parts, results_parts = [], [], [], []
 
     for season in seasons:
+        source = _source_for_season(season)
+        source.prepare()
         races = jolpica_source.season_schedule(season, refresh=refresh)
         for race in races:
             round_number = int(race["round"])
@@ -47,10 +55,10 @@ def build(seasons: list[int], refresh: bool = False) -> dict[str, pd.DataFrame]:
                 )
 
             try:
-                session = fastf1_source.load_race_session(season, round_number)
-                laps = fastf1_source.laps_frame(session, season, round_number)
-                status = fastf1_source.track_status_frame(session, season, round_number)
-                weather = fastf1_source.weather_frame(session, season, round_number)
+                session = source.load_race_session(season, round_number, race["date"])
+                laps = source.laps_frame(session, season, round_number)
+                status = source.track_status_frame(session, season, round_number)
+                weather = source.weather_frame(session, season, round_number)
                 stints = lap_tables.stints_frame(laps)
                 pit_stops = lap_tables.pit_stops_frame(laps)
             except Exception as exc:  # noqa: BLE001 - one bad session must not abort the run

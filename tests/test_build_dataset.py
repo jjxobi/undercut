@@ -18,6 +18,8 @@ RESULTS = [
 def _patch_pipeline(monkeypatch):
     monkeypatch.setattr(build_dataset.fastf1_source, "check_livetiming_auth", lambda: None)
     monkeypatch.setattr(build_dataset.fastf1_source, "enable_cache", lambda: None)
+    monkeypatch.setattr(build_dataset.fastf1_source, "prepare", lambda: None)
+    monkeypatch.setattr(build_dataset.openf1_source, "prepare", lambda: None)
     monkeypatch.setattr(
         build_dataset.jolpica_source, "season_schedule", lambda season, refresh=False: SCHEDULE
     )
@@ -26,7 +28,12 @@ def _patch_pipeline(monkeypatch):
     )
     fake_session = SimpleNamespace()
     monkeypatch.setattr(
-        build_dataset.fastf1_source, "load_race_session", lambda season, rnd: fake_session
+        build_dataset.fastf1_source, "load_race_session",
+        lambda season, rnd, race_date=None: fake_session,
+    )
+    monkeypatch.setattr(
+        build_dataset.openf1_source, "load_race_session",
+        lambda season, rnd, race_date: fake_session,
     )
     laps = pd.DataFrame({"Season": [2023], "Round": [1], "Driver": ["VER"], "Stint": [1],
                           "Compound": ["MEDIUM"], "LapNumber": [1],
@@ -35,12 +42,25 @@ def _patch_pipeline(monkeypatch):
         build_dataset.fastf1_source, "laps_frame", lambda session, season, rnd: laps
     )
     monkeypatch.setattr(
+        build_dataset.openf1_source, "laps_frame", lambda session, season, rnd: laps
+    )
+    monkeypatch.setattr(
         build_dataset.fastf1_source, "track_status_frame",
         lambda session, season, rnd: pd.DataFrame({"Season": [2023], "Round": [1],
                                                      "Time": [pd.Timedelta(0)], "Status": ["1"]}),
     )
     monkeypatch.setattr(
+        build_dataset.openf1_source, "track_status_frame",
+        lambda session, season, rnd: pd.DataFrame({"Season": [2023], "Round": [1],
+                                                     "Time": [pd.Timedelta(0)], "Status": ["1"]}),
+    )
+    monkeypatch.setattr(
         build_dataset.fastf1_source, "weather_frame",
+        lambda session, season, rnd: pd.DataFrame({"Season": [2023], "Round": [1],
+                                                     "AirTemp": [22.0]}),
+    )
+    monkeypatch.setattr(
+        build_dataset.openf1_source, "weather_frame",
         lambda session, season, rnd: pd.DataFrame({"Season": [2023], "Round": [1],
                                                      "AirTemp": [22.0]}),
     )
@@ -92,7 +112,7 @@ def test_build_skips_failed_session_but_keeps_schedule_and_results(monkeypatch, 
         lambda season, refresh=False: TWO_ROUND_SCHEDULE,
     )
 
-    def failing_load_race_session(season, round_number):
+    def failing_load_race_session(season, round_number, race_date=None):
         if round_number == 2:
             raise RuntimeError("session data unavailable")
         return SimpleNamespace()
@@ -125,7 +145,7 @@ def test_build_skips_race_when_laps_frame_fails_after_session_loads(monkeypatch,
     # frame accessor touches the session.
     monkeypatch.setattr(
         build_dataset.fastf1_source, "load_race_session",
-        lambda season, round_number: SimpleNamespace(),
+        lambda season, round_number, race_date=None: SimpleNamespace(),
     )
 
     def failing_laps_frame(session, season, round_number):
@@ -184,19 +204,28 @@ def test_merge_and_write_tables_writes_fresh_when_no_existing_file(tmp_path):
     assert result["Value"].tolist() == ["new-2026"]
 
 
-def test_build_checks_livetiming_auth_before_fetching_anything(monkeypatch):
-    # a missing F1 sign-in makes every single session come back empty, so
-    # there is no point pulling 20-odd rounds to find that out
+def test_build_uses_openf1_from_2026():
+    assert build_dataset._source_for_season(2026) is build_dataset.openf1_source
+    assert build_dataset._source_for_season(2025) is build_dataset.fastf1_source
+
+
+def test_build_does_not_require_an_f1_sign_in_for_an_openf1_season(monkeypatch):
+    # a 2026 refresh never touches livetiming.formula1.com, so demanding
+    # f1tv credentials for it would block the whole point of the move
     _patch_pipeline(monkeypatch)
-    order = []
     monkeypatch.setattr(
-        build_dataset.fastf1_source, "check_livetiming_auth", lambda: order.append("auth")
+        build_dataset.fastf1_source, "prepare",
+        lambda: (_ for _ in ()).throw(AssertionError("fastf1 must not be prepared for 2026")),
     )
-    monkeypatch.setattr(
-        build_dataset.jolpica_source, "season_schedule",
-        lambda season, refresh=False: order.append("schedule") or SCHEDULE,
-    )
+
+    build_dataset.build([2026])
+
+
+def test_build_prepares_the_fastf1_source_for_an_earlier_season(monkeypatch):
+    _patch_pipeline(monkeypatch)
+    prepared = []
+    monkeypatch.setattr(build_dataset.fastf1_source, "prepare", lambda: prepared.append("fastf1"))
 
     build_dataset.build([2023])
 
-    assert order[0] == "auth"
+    assert prepared == ["fastf1"]

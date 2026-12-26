@@ -76,7 +76,17 @@ def enable_cache(cache_dir: Path = CACHE_DIR) -> None:
     fastf1.logger.LoggingManager.debug = True
 
 
-def load_race_session(season: int, round_number: int):
+def prepare() -> None:
+    """Everything that has to happen once before fetching any session."""
+    check_livetiming_auth()
+    enable_cache()
+
+
+def load_race_session(season: int, round_number: int, race_date: str | None = None):
+    # race_date is unused here -- fastf1 resolves the round itself from
+    # season and round_number. it is accepted only so one call site in
+    # build_dataset can serve both this source and openf1_source, which
+    # needs the date to find the matching session.
     rate_limit_attempt = 0
     network_attempt = 0
     while True:

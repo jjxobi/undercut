@@ -60,6 +60,10 @@ class SessionNotFound(RuntimeError):
     """No openf1 race session falls on the round's date."""
 
 
+def prepare() -> None:
+    """Nothing to set up; the cache directory is created on first write."""
+
+
 @dataclass
 class RaceSession:
     session_key: int
