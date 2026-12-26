@@ -150,8 +150,31 @@ def laps_frame(session: RaceSession, season: int, round_number: int) -> pd.DataF
     laps = _add_position(laps, session.position, session.date_start)
     laps = _add_track_status(laps, session.race_control, session.date_start)
     laps = _add_is_accurate(laps)
+    laps = _fix_dtypes(laps)
 
     return laps[LAP_COLUMNS].sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+
+
+def _fix_dtypes(laps: pd.DataFrame) -> pd.DataFrame:
+    """Pin dtypes to match the committed fastf1 data, not just the values.
+
+    _add_stint_columns seeds Stint and TyreLife with pd.NA, which leaves them
+    object dtype even once every entry is numeric. merge_and_write_tables
+    concatenates onto data/processed/laps.parquet, where those columns are
+    float64, and one object column promotes the whole merged column back to
+    object for every season already on disk.
+
+    the degradation model's patsy formula reads TyreLife as a continuous
+    regressor: "CorrectedLapTimeSeconds ~ TyreLife + TyreLifeSquared + ...".
+    object dtype makes patsy treat it as categorical instead, one dummy per
+    distinct tyre age, which drops the quadratic wear term and breaks the
+    fe_params lookup that expects a single "TyreLife" coefficient.
+    """
+    laps["Stint"] = pd.to_numeric(laps["Stint"], errors="coerce").astype("float64")
+    laps["TyreLife"] = pd.to_numeric(laps["TyreLife"], errors="coerce").astype("float64")
+    laps["Compound"] = laps["Compound"].astype(object)
+    laps["TrackStatus"] = laps["TrackStatus"].astype(object)
+    return laps
 
 
 def _add_stint_columns(laps: pd.DataFrame, stints: list[dict]) -> pd.DataFrame:

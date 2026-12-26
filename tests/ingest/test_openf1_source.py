@@ -421,3 +421,27 @@ def test_laps_frame_drops_a_driver_with_no_acronym():
     frame = openf1_source.laps_frame(session, 2026, 1)
 
     assert len(frame) == 0
+
+
+def test_laps_frame_returns_continuous_dtypes_for_the_degradation_formula():
+    # the degradation model fits "CorrectedLapTimeSeconds ~ TyreLife +
+    # TyreLifeSquared + TrackTemp + C(Driver)" with patsy. a column that
+    # arrives as object dtype, even one holding only numbers, gets read as
+    # categorical rather than continuous, one dummy per distinct tyre age,
+    # which drops the quadratic wear term and changes the model silently
+    frame = openf1_source.laps_frame(_session(), 2026, 1)
+
+    assert frame["Stint"].dtype == "float64"
+    assert frame["TyreLife"].dtype == "float64"
+
+
+def test_laps_frame_keeps_tyre_life_as_float_when_a_lap_has_no_stint():
+    # a lap outside every stint range leaves TyreLife null rather than
+    # dropping the row, and that null path must not be the one that drags
+    # the column back to object dtype
+    session = _session(stints=[])
+
+    frame = openf1_source.laps_frame(session, 2026, 1)
+
+    assert frame["TyreLife"].dtype == "float64"
+    assert frame["TyreLife"].isna().all()
