@@ -314,3 +314,48 @@ def _add_is_accurate(laps: pd.DataFrame) -> pd.DataFrame:
         & (laps["LapNumber"] > 1)
     )
     return laps
+
+
+WEATHER_COLUMNS = {
+    "air_temperature": "AirTemp",
+    "track_temperature": "TrackTemp",
+    "rainfall": "Rainfall",
+    "humidity": "Humidity",
+    "pressure": "Pressure",
+    "wind_speed": "WindSpeed",
+    "wind_direction": "WindDirection",
+}
+
+
+class RaceControlMissing(RuntimeError):
+    """The race control feed is empty, so track status cannot be rebuilt."""
+
+
+def weather_frame(session: RaceSession, season: int, round_number: int) -> pd.DataFrame:
+    weather = pd.DataFrame(session.weather)
+    if weather.empty:
+        return pd.DataFrame()
+
+    # openf1 mixes timestamps with and without fractional seconds in the same
+    # feed, which makes pandas infer a format from the first row and then
+    # raise partway through a real race, so the format is pinned explicitly.
+    weather["Time"] = (
+        pd.to_datetime(weather["date"], utc=True, format="ISO8601") - session.date_start
+    )
+    weather = weather.rename(columns=WEATHER_COLUMNS)
+    weather.insert(0, "Season", season)
+    weather.insert(1, "Round", round_number)
+    return weather[["Season", "Round", "Time", *WEATHER_COLUMNS.values()]]
+
+
+def track_status_frame(session: RaceSession, season: int, round_number: int) -> pd.DataFrame:
+    timeline = openf1_track_status.status_timeline(session.race_control, session.date_start)
+    if len(timeline) == 0:
+        raise RaceControlMissing(
+            f"no race control messages for {season} round {round_number}, so track "
+            "status cannot be rebuilt and the round has to be skipped"
+        )
+
+    timeline.insert(0, "Season", season)
+    timeline.insert(1, "Round", round_number)
+    return timeline[["Season", "Round", "Time", "Status"]]

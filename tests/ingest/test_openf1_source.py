@@ -445,3 +445,47 @@ def test_laps_frame_keeps_tyre_life_as_float_when_a_lap_has_no_stint():
 
     assert frame["TyreLife"].dtype == "float64"
     assert frame["TyreLife"].isna().all()
+
+
+def test_weather_frame_maps_the_columns_the_models_read():
+    session = _session(weather=[{
+        "date": LAPS_START.isoformat(), "air_temperature": 23.1,
+        "track_temperature": 36.2, "rainfall": 0, "humidity": 55.8,
+        "pressure": 1013.7, "wind_speed": 1.8, "wind_direction": 114,
+    }])
+
+    frame = openf1_source.weather_frame(session, 2026, 1)
+
+    row = frame.iloc[0]
+    assert row["Season"] == 2026
+    assert row["Round"] == 1
+    assert row["AirTemp"] == 23.1
+    assert row["TrackTemp"] == 36.2
+    assert row["Rainfall"] == 0
+    assert row["Time"] == pd.Timedelta(0)
+
+
+def test_track_status_frame_has_the_shape_hazard_event_starts_reads():
+    session = _session(race_control=[
+        {"date": LAPS_START.isoformat(), "category": "SessionStatus",
+         "message": "SESSION STARTED", "flag": None, "scope": None, "sector": None},
+        {"date": (LAPS_START + pd.Timedelta(seconds=120)).isoformat(),
+         "category": "SafetyCar", "message": "SAFETY CAR DEPLOYED",
+         "flag": None, "scope": None, "sector": None},
+    ])
+
+    frame = openf1_source.track_status_frame(session, 2026, 1)
+
+    assert list(frame.columns) == ["Season", "Round", "Time", "Status"]
+    assert list(frame["Status"]) == ["1", "4"]
+
+
+def test_track_status_frame_raises_when_race_control_is_missing():
+    # two of the 25 race sessions in 2026 answer 404 for race control.
+    # writing null statuses would quietly drop those laps from the
+    # degradation fit while still counting toward lap coverage, so the
+    # round has to fail visibly and get skipped
+    session = _session(race_control=[])
+
+    with pytest.raises(openf1_source.RaceControlMissing):
+        openf1_source.track_status_frame(session, 2026, 1)
