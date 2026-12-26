@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import pandas as pd
 
 from modeling import config
+from modeling.ingest import fastf1_source
 from scripts import build_dataset
 
 PROCESSED_DIR = Path("data/processed")
 
+# a missing or rejected F1 sign-in is a configuration problem, not a
+# transient one. the workflow checks for this code so it stops retrying
+# instead of waiting out a backoff that cannot help.
+CONFIG_ERROR_EXIT_CODE = 2
+
 # results come from Jolpica, laps from FastF1 -- independent sources. If
 # results succeeded but laps came back mostly empty, that's the signature of
-# a failed FastF1 fetch (rate limiting, a network hiccup), not a real absence
-# of lap data, and merging it would silently overwrite good existing data.
+# a failed FastF1 fetch (a rejected F1 sign-in, rate limiting, a network
+# hiccup), not a real absence of lap data, and merging it would silently
+# overwrite good existing data.
 MIN_LAP_COVERAGE_FRACTION = 0.5
 
 
@@ -29,7 +37,8 @@ def _check_fetch_is_complete_enough(tables: dict[str, pd.DataFrame]) -> None:
     if results_rounds and len(laps_rounds) < len(results_rounds) * MIN_LAP_COVERAGE_FRACTION:
         raise RuntimeError(
             f"fetched results for {len(results_rounds)} round(s) but lap data for only {len(laps_rounds)} -- "
-            "this looks like a failed FastF1 fetch, not real data. Refusing to overwrite the existing "
+            "this looks like a failed FastF1 fetch, not real data. Check the log above for 401s or a "
+            "failed Formula 1 sign-in before assuming a rate limit. Refusing to overwrite the existing "
             "processed data with this."
         )
 
@@ -52,7 +61,11 @@ def main() -> None:
         help="seasons to re-fetch and merge in (default: just the current season)",
     )
     args = parser.parse_args()
-    fetch(args.processed_dir, args.seasons)
+    try:
+        fetch(args.processed_dir, args.seasons)
+    except fastf1_source.LivetimingAuthError as exc:
+        print(f"cannot fetch lap data: {exc}", file=sys.stderr)
+        raise SystemExit(CONFIG_ERROR_EXIT_CODE) from exc
 
 
 if __name__ == "__main__":

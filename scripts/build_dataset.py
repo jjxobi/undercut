@@ -12,6 +12,7 @@ PROCESSED_DIR = Path("data/processed")
 
 
 def build(seasons: list[int], refresh: bool = False) -> dict[str, pd.DataFrame]:
+    fastf1_source.check_livetiming_auth()
     fastf1_source.enable_cache()
 
     laps_parts, status_parts, weather_parts = [], [], []

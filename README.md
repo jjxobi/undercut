@@ -152,6 +152,15 @@ the fetch and the fit are also two separate scripts (`scripts/fetch_data.py`,
 `scripts/fit_models.py`), which is how the CI workflow runs them so a flaky
 fit doesn't force re-pulling data that already came back clean.
 
+pulling lap data needs a Formula 1 sign-in. F1 put the live timing archive
+behind authentication, so FastF1 (3.9 and up) signs in and sends an F1TV
+subscription token with every request; an account without an active F1TV
+Access plan still gets a 401. set `F1_USERNAME` and `F1_PASSWORD` before
+fetching, and as repository secrets for the refresh workflow. without them
+the fetch stops immediately rather than reporting every round as empty.
+results and the schedule come from Jolpica and need no account, so the API
+and the studio keep serving the data already in `data/processed/`.
+
 ## deployment
 
 live at:

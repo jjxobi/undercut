@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from modeling import config
+from modeling.ingest import fastf1_source
 from scripts import fetch_data
 
 
@@ -85,3 +86,19 @@ def test_fetch_proceeds_when_laps_coverage_is_healthy(tmp_path, monkeypatch):
     fetch_data.fetch(processed_dir=tmp_path, seasons=[2026])
 
     assert merge_calls == [[2026]]
+
+
+def test_main_reports_a_missing_f1_sign_in_as_a_configuration_error(monkeypatch, capsys):
+    # a credential problem is not transient, so the workflow must be able to
+    # tell it apart from a failed fetch and stop retrying immediately
+    def fake_fetch(processed_dir, seasons):
+        raise fastf1_source.LivetimingAuthError("no credentials")
+
+    monkeypatch.setattr(fetch_data, "fetch", fake_fetch)
+    monkeypatch.setattr("sys.argv", ["fetch_data.py"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        fetch_data.main()
+
+    assert exit_info.value.code == fetch_data.CONFIG_ERROR_EXIT_CODE
+    assert "no credentials" in capsys.readouterr().err

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -16,6 +17,52 @@ MAX_RATE_LIMIT_RETRIES = 3
 # separately from the much longer rate-limit backoff above
 NETWORK_RETRY_BACKOFF_SECONDS = 30
 MAX_NETWORK_RETRIES = 3
+
+# livetiming.formula1.com answers 401 to every unauthenticated request, so
+# fastf1 >= 3.9 signs in to an F1 account and sends the F1TV subscription
+# token. the credentials come from these two environment variables.
+USERNAME_ENV = "F1_USERNAME"
+PASSWORD_ENV = "F1_PASSWORD"
+
+
+class LivetimingAuthError(RuntimeError):
+    """No way to sign in to the F1 account that livetiming data now needs."""
+
+
+def _stored_livetiming_token():
+    """The token a previous sign-in left on disk, or None. Never signs in."""
+    try:
+        from fastf1.internals.f1account import token_manager
+    except ImportError:
+        return None
+    try:
+        return token_manager.get_stored()
+    except Exception:  # noqa: BLE001 - a token we cannot read is a token we do not have
+        return None
+
+
+def check_livetiming_auth() -> None:
+    """Fail now if there is no F1 sign-in, rather than one round at a time.
+
+    fastf1 logs a failed sign-in as a warning and carries on unauthenticated,
+    at which point every request comes back 401 and every session reports
+    "No data for this session!". That is indistinguishable from a rate limit
+    or an outage, so a run with no credentials otherwise looks like a
+    transient failure and gets retried for hours.
+    """
+    if os.environ.get(USERNAME_ENV) and os.environ.get(PASSWORD_ENV):
+        return
+
+    token = _stored_livetiming_token()
+    if token is not None and token.is_valid():
+        return
+
+    raise LivetimingAuthError(
+        "no F1 account sign-in available, so livetiming.formula1.com will refuse every "
+        f"request (401) and every session will look empty. Set {USERNAME_ENV} and "
+        f"{PASSWORD_ENV} to an account with an active F1TV Access subscription, which "
+        "fastf1 has required for timing data since v3.9."
+    )
 
 
 def enable_cache(cache_dir: Path = CACHE_DIR) -> None:

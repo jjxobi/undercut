@@ -23,11 +23,24 @@ jobs:
           python-version: "3.11"
       - run: pip install -e .
       - name: pull this season's results and lap data
+        env:
+          # livetiming.formula1.com rejects unauthenticated requests, so
+          # fastf1 signs in with these and sends the F1TV subscription token
+          F1_USERNAME: ${{ secrets.F1_USERNAME }}
+          F1_PASSWORD: ${{ secrets.F1_PASSWORD }}
         run: |
           set -o pipefail
           for attempt in 1 2; do
-            if python scripts/fetch_data.py | tee -a "$GITHUB_STEP_SUMMARY"; then
+            status=0
+            python scripts/fetch_data.py | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+            if [ "$status" -eq 0 ]; then
               exit 0
+            fi
+            # CONFIG_ERROR_EXIT_CODE in scripts/fetch_data.py: a credential
+            # problem, which no amount of waiting will clear
+            if [ "$status" -eq 2 ]; then
+              echo "fetch is misconfigured, not retrying" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit "$status"
             fi
             echo "fetch attempt $attempt failed" | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "$attempt" -lt 2 ]; then

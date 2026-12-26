@@ -223,3 +223,56 @@ def test_pit_stops_frame_keeps_only_rows_with_pit_in_time():
     assert result.iloc[0]["LapNumber"] == 10
     assert result.iloc[0]["PitInTime"] == pd.Timedelta(seconds=100)
     assert result.iloc[0]["PitOutTime"] == pd.Timedelta(seconds=120)
+
+
+def test_check_livetiming_auth_passes_with_credentials_in_the_environment(monkeypatch):
+    monkeypatch.setenv("F1_USERNAME", "someone@example.com")
+    monkeypatch.setenv("F1_PASSWORD", "hunter2")
+
+    fastf1_source.check_livetiming_auth()
+
+
+def test_check_livetiming_auth_passes_with_an_unexpired_stored_token(monkeypatch):
+    # an interactive sign-in leaves a token on disk that is good for a few
+    # days, so a local run needs no credentials in the environment
+    monkeypatch.delenv("F1_USERNAME", raising=False)
+    monkeypatch.delenv("F1_PASSWORD", raising=False)
+    monkeypatch.setattr(
+        fastf1_source, "_stored_livetiming_token", lambda: SimpleNamespace(is_valid=lambda: True)
+    )
+
+    fastf1_source.check_livetiming_auth()
+
+
+def test_check_livetiming_auth_raises_without_credentials_or_a_token(monkeypatch):
+    # livetiming.formula1.com answers 401 to every unauthenticated request,
+    # and fastf1 only logs the sign-in failure as a warning before reporting
+    # every session as having no data. without this check a missing
+    # credential is indistinguishable from a rate limit or an outage
+    monkeypatch.delenv("F1_USERNAME", raising=False)
+    monkeypatch.delenv("F1_PASSWORD", raising=False)
+    monkeypatch.setattr(fastf1_source, "_stored_livetiming_token", lambda: None)
+
+    with pytest.raises(fastf1_source.LivetimingAuthError, match="F1_USERNAME"):
+        fastf1_source.check_livetiming_auth()
+
+
+def test_check_livetiming_auth_raises_when_the_stored_token_has_expired(monkeypatch):
+    # an expired token cannot be renewed without credentials to sign in with
+    monkeypatch.delenv("F1_USERNAME", raising=False)
+    monkeypatch.delenv("F1_PASSWORD", raising=False)
+    monkeypatch.setattr(
+        fastf1_source, "_stored_livetiming_token", lambda: SimpleNamespace(is_valid=lambda: False)
+    )
+
+    with pytest.raises(fastf1_source.LivetimingAuthError):
+        fastf1_source.check_livetiming_auth()
+
+
+def test_check_livetiming_auth_only_needs_one_of_the_two_credentials_missing(monkeypatch):
+    monkeypatch.setenv("F1_USERNAME", "someone@example.com")
+    monkeypatch.delenv("F1_PASSWORD", raising=False)
+    monkeypatch.setattr(fastf1_source, "_stored_livetiming_token", lambda: None)
+
+    with pytest.raises(fastf1_source.LivetimingAuthError):
+        fastf1_source.check_livetiming_auth()

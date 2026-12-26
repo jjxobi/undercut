@@ -16,6 +16,7 @@ RESULTS = [
 
 
 def _patch_pipeline(monkeypatch):
+    monkeypatch.setattr(build_dataset.fastf1_source, "check_livetiming_auth", lambda: None)
     monkeypatch.setattr(build_dataset.fastf1_source, "enable_cache", lambda: None)
     monkeypatch.setattr(
         build_dataset.jolpica_source, "season_schedule", lambda season, refresh=False: SCHEDULE
@@ -181,3 +182,21 @@ def test_merge_and_write_tables_writes_fresh_when_no_existing_file(tmp_path):
 
     result = pd.read_parquet(tmp_path / "laps.parquet")
     assert result["Value"].tolist() == ["new-2026"]
+
+
+def test_build_checks_livetiming_auth_before_fetching_anything(monkeypatch):
+    # a missing F1 sign-in makes every single session come back empty, so
+    # there is no point pulling 20-odd rounds to find that out
+    _patch_pipeline(monkeypatch)
+    order = []
+    monkeypatch.setattr(
+        build_dataset.fastf1_source, "check_livetiming_auth", lambda: order.append("auth")
+    )
+    monkeypatch.setattr(
+        build_dataset.jolpica_source, "season_schedule",
+        lambda season, refresh=False: order.append("schedule") or SCHEDULE,
+    )
+
+    build_dataset.build([2023])
+
+    assert order[0] == "auth"
