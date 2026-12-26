@@ -59,15 +59,25 @@ requests a minute, so a 24 round season refresh takes about six minutes.
 | `LapTime` | `lap_duration` as a timedelta |
 | `LapStartTime` | `laps.date_start` minus the session start |
 | `Time` | `LapStartTime` plus `LapTime` |
-| `Stint`, `Compound` | `stints`, joined where `lap_start <= lap_number <= lap_end` |
-| `TyreLife` | `tyre_age_at_start + (lap_number - lap_start) + 1` |
+| `Stint`, `Compound` | `stints`, realigned to fastf1's boundaries |
+| `TyreLife` | `tyre_age_at_start + (lap_number - realigned start) + 1` |
 | `PitInTime` | `pit.date` minus the session start, on the stop's lap |
 | `PitOutTime` | `pit.date` plus `pit_duration`, on the lap after the stop |
 | `Position` | asof join on the position feed at lap end |
 
 the `+ 1` on `TyreLife` encodes "including this lap", which is what
-`accurate_laps` assumes when it requires at least 1. that is a hypothesis to
-check against 2025, not a certainty.
+`accurate_laps` assumes when it requires at least 1. that part was checked and
+holds.
+
+what did not hold was taking openf1's stint ranges at face value. its
+`lap_start` is the in-lap of the stop that created the stint, and that lap was
+driven on the old tyre, so fastf1 keeps it with the previous stint and opens
+the new one on the out-lap. checked over all 1006 laps of 2026 round 1:
+realigning the boundaries agrees with fastf1 exactly on stint number, compound
+and tyre age, while the raw ranges give tyre age right on only 27% of laps and
+put the wrong compound on the first lap of every stint. that last part is the
+damaging one, since it hands the degradation model a lap it reads as a
+fresh-tyre lap when the rubber was already worn.
 
 fastf1 sets `PitInTime` on the lap a driver pits and `PitOutTime` on the
 following lap, and `pit_stops_frame` shifts the out time back by one to put
