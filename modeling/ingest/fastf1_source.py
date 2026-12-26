@@ -85,7 +85,7 @@ def prepare() -> None:
 def load_race_session(
     season: int, round_number: int, race_date: str | None = None, refresh: bool = False
 ):
-    # race_date is unused here -- fastf1 resolves the round itself from
+    # race_date is unused here: fastf1 resolves the round itself from
     # season and round_number. it is accepted only so one call site in
     # build_dataset can serve both this source and openf1_source, which
     # needs the date to find the matching session.
