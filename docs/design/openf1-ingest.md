@@ -98,7 +98,6 @@ control messages instead, so the codes get replayed out of them. across all of
 | `VSC DEPLOYED` | 6 |
 | `VSC ENDING` | 7, then 1 on the clear |
 | `TRACK CLEAR`, `GREEN LIGHT` | 1 |
-| sector `YELLOW`, `DOUBLE YELLOW` | 2 while any sector holds it |
 
 no red flag ever appears as a track flag. a red flag shows up as
 `SESSION ABORTED` and the restart as `SESSION STARTED`.
@@ -111,15 +110,29 @@ key on that: `accurate_laps` wants green exactly, `pit_loss` wants green on
 this lap and the next, and `build_real_scenario` looks for 4 or 6 anywhere in
 the string.
 
-sector yellows are included deliberately. `accurate_laps` tests for green
-exactly, so omitting code 2 would let laps run under a localised yellow into
-the tyre degradation fit and bias wear estimates on those stints.
+sector flags are ignored, which is a correction to an earlier assumption.
+fastf1's yellow code comes from its own status feed rather than being built
+up out of sector flags, so folding those in reports a yellow where fastf1
+reports none. the replay was checked against the committed 2026 round 1 laps,
+1006 of them matched: ignoring sector flags agrees with fastf1 on 97.6% of
+laps and reproduces its green-lap count of 879 exactly, while folding them in
+agrees on 90.4% and reports 877. the dominant mismatch was an extra 2 that
+fastf1 never carries, for instance 6271 against 671 on 27 laps and 62 against
+6 on 22.
 
 two of the 25 race sessions in 2026 answer 404 for race control. when race
 control is missing the whole round is skipped rather than written with null
 statuses, because nulls would quietly drop those laps from the degradation fit
 while still counting toward lap coverage, and the guard in `fetch_data.py`
 would never see it.
+
+## timestamps
+
+openf1 mixes formats inside a single feed. some rows carry fractional seconds
+and others do not, so pandas infers a format from the first row and then
+raises partway through. every conversion of a feed column needs an explicit
+ISO8601 format. parsing one value at a time is unaffected, which is why the
+status replay never hit it.
 
 ## failures
 
