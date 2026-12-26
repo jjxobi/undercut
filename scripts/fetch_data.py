@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 from modeling import config
+from modeling.degradation.circuit_variants import SECTOR_TIME_COLUMNS
 from modeling.ingest import fastf1_source
 from scripts import build_dataset
 
@@ -24,6 +25,29 @@ CONFIG_ERROR_EXIT_CODE = 2
 # overwrite good existing data.
 MIN_LAP_COVERAGE_FRACTION = 0.5
 
+# every column a downstream module reads from the laps frame -- a frame that
+# is missing one of these passes the row-count coverage check above just fine
+# and then gets silently dropped (or worse, silently excludes every row) once
+# it reaches the module that needed it.
+REQUIRED_LAP_COLUMNS = [
+    *SECTOR_TIME_COLUMNS,  # degradation/circuit_variants.py
+    "IsAccurate",  # degradation/filters.py accurate_laps
+    "LapTime",  # degradation/filters.py accurate_laps
+    "TyreLife",  # degradation/filters.py accurate_laps
+    "TrackStatus",  # degradation/filters.py accurate_laps
+    "Time",  # degradation/filters.py accurate_laps
+    "Driver",  # evaluation/position_gap.py
+    "LapNumber",  # evaluation/position_gap.py
+    "Position",  # evaluation/position_gap.py
+    "LapStartTime",  # hazard/lap_mapping.py
+    "Stint",  # ingest/lap_tables.py stints_frame
+    "Compound",  # ingest/lap_tables.py stints_frame
+    "PitInTime",  # ingest/lap_tables.py pit_stops_frame
+    "PitOutTime",  # ingest/lap_tables.py pit_stops_frame
+    "Season",  # every per-race grouping
+    "Round",  # every per-race grouping
+]
+
 
 def _season_round_pairs(frame: pd.DataFrame) -> set[tuple]:
     if "Season" not in frame.columns or "Round" not in frame.columns:
@@ -33,13 +57,27 @@ def _season_round_pairs(frame: pd.DataFrame) -> set[tuple]:
 
 def _check_fetch_is_complete_enough(tables: dict[str, pd.DataFrame]) -> None:
     results_rounds = _season_round_pairs(tables["results"])
-    laps_rounds = _season_round_pairs(tables["laps"])
+    laps = tables["laps"]
+    laps_rounds = _season_round_pairs(laps)
     if results_rounds and len(laps_rounds) < len(results_rounds) * MIN_LAP_COVERAGE_FRACTION:
         raise RuntimeError(
             f"fetched results for {len(results_rounds)} round(s) but lap data for only {len(laps_rounds)} -- "
             "this looks like a failed FastF1 fetch, not real data. Check the log above for 401s or a "
             "failed Formula 1 sign-in before assuming a rate limit. Refusing to overwrite the existing "
             "processed data with this."
+        )
+
+    if laps.empty:
+        # the coverage check above already catches an empty laps frame and
+        # gives a clearer error, so there's nothing useful to say here.
+        return
+
+    missing_columns = [column for column in REQUIRED_LAP_COLUMNS if column not in laps.columns]
+    if missing_columns:
+        raise RuntimeError(
+            f"fetched lap data is missing column(s): {', '.join(missing_columns)} -- "
+            "this looks like a broken or partial lap-data fetch, not real data. Refusing to "
+            "overwrite the existing processed data with this."
         )
 
 

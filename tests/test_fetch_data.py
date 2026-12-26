@@ -2,8 +2,16 @@ import pandas as pd
 import pytest
 
 from modeling import config
+from modeling.degradation import circuit_variants
 from modeling.ingest import fastf1_source
 from scripts import fetch_data
+
+
+def _complete_laps_frame(rounds: list[int]) -> pd.DataFrame:
+    data = {column: [1] * len(rounds) for column in fetch_data.REQUIRED_LAP_COLUMNS}
+    data["Season"] = [2026] * len(rounds)
+    data["Round"] = rounds
+    return pd.DataFrame(data)
 
 
 def test_fetch_calls_build_then_merge_and_write(tmp_path, monkeypatch):
@@ -70,10 +78,12 @@ def test_fetch_refuses_to_merge_when_laps_are_mostly_missing(tmp_path, monkeypat
 
 
 def test_fetch_proceeds_when_laps_coverage_is_healthy(tmp_path, monkeypatch):
+    rounds = list(range(1, 11))
+
     def fake_build(seasons, refresh=False):
         return {
-            "laps": pd.DataFrame({"Season": [2026] * 10, "Round": list(range(1, 11))}),
-            "results": pd.DataFrame({"Season": [2026] * 10, "Round": list(range(1, 11))}),
+            "laps": _complete_laps_frame(rounds),
+            "results": pd.DataFrame({"Season": [2026] * 10, "Round": rounds}),
         }
 
     merge_calls = []
@@ -86,6 +96,80 @@ def test_fetch_proceeds_when_laps_coverage_is_healthy(tmp_path, monkeypatch):
     fetch_data.fetch(processed_dir=tmp_path, seasons=[2026])
 
     assert merge_calls == [[2026]]
+
+
+def test_fetch_refuses_to_merge_when_a_sector_time_column_is_missing(tmp_path, monkeypatch):
+    # the openf1 laps frame once carried every row but omitted the sector time
+    # columns entirely -- the row-count coverage check alone can't catch that
+    rounds = list(range(1, 11))
+    laps = _complete_laps_frame(rounds).drop(columns=["Sector2Time"])
+    merge_calls = []
+
+    monkeypatch.setattr(
+        fetch_data.build_dataset, "build",
+        lambda seasons, refresh=False: {
+            "laps": laps,
+            "results": pd.DataFrame({"Season": [2026] * 10, "Round": rounds}),
+        },
+    )
+    monkeypatch.setattr(
+        fetch_data.build_dataset, "merge_and_write_tables",
+        lambda tables, seasons, out_dir: merge_calls.append(seasons),
+    )
+
+    with pytest.raises(RuntimeError, match="Sector2Time"):
+        fetch_data.fetch(processed_dir=tmp_path, seasons=[2026])
+
+    assert merge_calls == []
+
+
+def test_fetch_refuses_to_merge_when_another_required_column_is_missing(tmp_path, monkeypatch):
+    rounds = list(range(1, 11))
+    laps = _complete_laps_frame(rounds).drop(columns=["PitInTime"])
+    merge_calls = []
+
+    monkeypatch.setattr(
+        fetch_data.build_dataset, "build",
+        lambda seasons, refresh=False: {
+            "laps": laps,
+            "results": pd.DataFrame({"Season": [2026] * 10, "Round": rounds}),
+        },
+    )
+    monkeypatch.setattr(
+        fetch_data.build_dataset, "merge_and_write_tables",
+        lambda tables, seasons, out_dir: merge_calls.append(seasons),
+    )
+
+    with pytest.raises(RuntimeError, match="PitInTime"):
+        fetch_data.fetch(processed_dir=tmp_path, seasons=[2026])
+
+    assert merge_calls == []
+
+
+def test_fetch_proceeds_when_laps_frame_has_every_required_column(tmp_path, monkeypatch):
+    rounds = list(range(1, 11))
+    laps = _complete_laps_frame(rounds)
+    merge_calls = []
+
+    monkeypatch.setattr(
+        fetch_data.build_dataset, "build",
+        lambda seasons, refresh=False: {
+            "laps": laps,
+            "results": pd.DataFrame({"Season": [2026] * 10, "Round": rounds}),
+        },
+    )
+    monkeypatch.setattr(
+        fetch_data.build_dataset, "merge_and_write_tables",
+        lambda tables, seasons, out_dir: merge_calls.append(seasons),
+    )
+
+    fetch_data.fetch(processed_dir=tmp_path, seasons=[2026])
+
+    assert merge_calls == [[2026]]
+
+
+def test_required_lap_columns_includes_every_sector_time_column():
+    assert set(circuit_variants.SECTOR_TIME_COLUMNS) <= set(fetch_data.REQUIRED_LAP_COLUMNS)
 
 
 def test_main_reports_a_missing_f1_sign_in_as_a_configuration_error(monkeypatch, capsys):
