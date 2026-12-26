@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from modeling import config
-from modeling.ingest import fastf1_source, jolpica_source
+from modeling.ingest import fastf1_source, jolpica_source, lap_tables
 
 PROCESSED_DIR = Path("data/processed")
 
@@ -51,8 +51,8 @@ def build(seasons: list[int], refresh: bool = False) -> dict[str, pd.DataFrame]:
                 laps = fastf1_source.laps_frame(session, season, round_number)
                 status = fastf1_source.track_status_frame(session, season, round_number)
                 weather = fastf1_source.weather_frame(session, season, round_number)
-                stints = fastf1_source.stints_frame(laps)
-                pit_stops = fastf1_source.pit_stops_frame(laps)
+                stints = lap_tables.stints_frame(laps)
+                pit_stops = lap_tables.pit_stops_frame(laps)
             except Exception as exc:  # noqa: BLE001 - one bad session must not abort the run
                 print(f"skip {season} round {round_number}: {exc}")
                 continue

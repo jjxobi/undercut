@@ -6,26 +6,16 @@ from pathlib import Path
 
 import requests
 
+from modeling.ingest.http_retry import retry_delay_seconds
+
 BASE_URL = "https://api.jolpi.ca/ergast/f1"
 CACHE_DIR = Path("data/raw/jolpica_cache")
 
 MAX_RETRIES = 5
-INITIAL_BACKOFF_SECONDS = 2
-MAX_BACKOFF_SECONDS = 30
 
 
 def _cache_path(key: str) -> Path:
     return CACHE_DIR / f"{key}.json"
-
-
-def _retry_delay_seconds(response: requests.Response, attempt: int) -> float:
-    retry_after = response.headers.get("Retry-After")
-    if retry_after is not None:
-        try:
-            return float(retry_after)
-        except ValueError:
-            pass
-    return min(INITIAL_BACKOFF_SECONDS * (2**attempt), MAX_BACKOFF_SECONDS)
 
 
 def _get_json(path: str, cache_key: str, refresh: bool = False) -> dict:
@@ -37,7 +27,7 @@ def _get_json(path: str, cache_key: str, refresh: bool = False) -> dict:
     for attempt in range(MAX_RETRIES + 1):
         response = requests.get(url, timeout=30)
         if response.status_code == 429 and attempt < MAX_RETRIES:
-            time.sleep(_retry_delay_seconds(response, attempt))
+            time.sleep(retry_delay_seconds(response, attempt))
             continue
         response.raise_for_status()
         break

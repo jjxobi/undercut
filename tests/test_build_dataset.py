@@ -45,13 +45,13 @@ def _patch_pipeline(monkeypatch):
                                                      "AirTemp": [22.0]}),
     )
     monkeypatch.setattr(
-        build_dataset.fastf1_source, "stints_frame",
+        build_dataset.lap_tables, "stints_frame",
         lambda laps_df: pd.DataFrame({"Season": [2023], "Round": [1], "Driver": ["VER"],
                                        "Stint": [1], "Compound": ["MEDIUM"], "StartLap": [1],
                                        "EndLap": [1], "StintLength": [1]}),
     )
     monkeypatch.setattr(
-        build_dataset.fastf1_source, "pit_stops_frame", lambda laps_df: pd.DataFrame()
+        build_dataset.lap_tables, "pit_stops_frame", lambda laps_df: pd.DataFrame()
     )
 
 
