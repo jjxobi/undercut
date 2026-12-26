@@ -35,6 +35,8 @@ include = ["modeling*", "scripts*", "api*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["network: hits a live api, deselected by default"]
+addopts = "-m 'not network'"
 
 [tool.ruff]
 line-length = 100
