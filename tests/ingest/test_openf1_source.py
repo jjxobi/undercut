@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 import requests
 
+from modeling.degradation import circuit_variants
 from modeling.ingest import openf1_source
 
 
@@ -421,6 +422,24 @@ def test_laps_frame_drops_a_driver_with_no_acronym():
     frame = openf1_source.laps_frame(session, 2026, 1)
 
     assert len(frame) == 0
+
+
+def test_laps_frame_carries_the_sector_times_circuit_variants_needs():
+    # circuit_variants._representative_laps drops any lap missing a sector
+    # time before it ever builds a signature. leaving these columns out of
+    # the frame silently zeroes out circuit-variant detection, and with it
+    # the degradation and hazard model fits, for every season on this source
+    frame = openf1_source.laps_frame(_session(), 2026, 1)
+
+    for column in ("Sector1Time", "Sector2Time", "Sector3Time"):
+        assert column in frame.columns
+        assert frame[column].dtype == "timedelta64[ns]"
+
+
+def test_lap_columns_cover_every_sector_time_column_circuit_variants_needs():
+    # regression guard: if circuit_variants ever grows a new required column,
+    # this fails loudly instead of a season quietly vanishing from both fits
+    assert set(circuit_variants.SECTOR_TIME_COLUMNS) <= set(openf1_source.LAP_COLUMNS)
 
 
 def test_laps_frame_returns_continuous_dtypes_for_the_degradation_formula():

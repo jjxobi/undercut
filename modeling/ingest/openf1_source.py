@@ -112,7 +112,9 @@ def load_race_session(
 
 
 LAP_COLUMNS = [
-    "Season", "Round", "Driver", "LapNumber", "LapTime", "LapStartTime", "Time",
+    "Season", "Round", "Driver", "LapNumber", "LapTime",
+    "Sector1Time", "Sector2Time", "Sector3Time",
+    "LapStartTime", "Time",
     "Stint", "Compound", "TyreLife", "PitInTime", "PitOutTime", "Position",
     "TrackStatus", "IsAccurate",
 ]
@@ -141,6 +143,9 @@ def laps_frame(session: RaceSession, season: int, round_number: int) -> pd.DataF
     laps["Round"] = round_number
     laps["LapNumber"] = laps["lap_number"].astype(int)
     laps["LapTime"] = _seconds_to_timedelta(laps["lap_duration"])
+    laps["Sector1Time"] = _seconds_to_timedelta(laps["duration_sector_1"])
+    laps["Sector2Time"] = _seconds_to_timedelta(laps["duration_sector_2"])
+    laps["Sector3Time"] = _seconds_to_timedelta(laps["duration_sector_3"])
     # openf1 mixes timestamps with and without fractional seconds in the same
     # feed, which makes pandas infer a format from the first row and then
     # raise partway through a real race, so the format is pinned explicitly.
