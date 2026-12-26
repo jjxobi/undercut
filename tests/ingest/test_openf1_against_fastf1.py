@@ -1,8 +1,9 @@
-"""Compares openf1 derived 2025 laps against the committed fastf1 2025 data.
+"""Compares openf1 derived 2026 laps against the committed fastf1 2026 data.
 
-2025 is the only season both sources can produce, so it is the one chance to
-see whether the openf1 mapping agrees with the data every model was fitted
-on. Hits the live api, so it is deselected unless asked for:
+2026 is the season being switched over, and it is the one round committed
+under fastf1 that openf1 can also produce, so it is the one chance to see
+whether the openf1 mapping agrees with the data every model was fitted on.
+Hits the live api, so it is deselected unless asked for:
 
     pytest -m network tests/ingest/test_openf1_against_fastf1.py -v
 """
@@ -97,7 +98,7 @@ def test_the_same_laps_reach_the_degradation_fit(committed_laps, openf1_laps):
     fastf1 also drops most laps run under a virtual safety car, which the
     rebuilt IsAccurate does not, so the column alone agrees on about 90%. Those
     laps never reach a model regardless, because accurate_laps requires green
-    track status too. Measured on 2026 round 1: 836 laps against 834, 99.0%.
+    track status too. Measured on 2026 round 1: 833 laps against 834, 98.5%.
     """
     merged = openf1_laps.merge(
         committed_laps, on=["Driver", "LapNumber"], suffixes=("_openf1", "_fastf1")
