@@ -24,8 +24,9 @@ jobs:
       - run: pip install -e .
       - name: pull this season's results and lap data
         env:
-          # livetiming.formula1.com rejects unauthenticated requests, so
-          # fastf1 signs in with these and sends the F1TV subscription token
+          # a default refresh takes 2026 onward from openf1 and never signs
+          # in to livetiming.formula1.com. these are only needed for
+          # rebuilding a season before 2026, which still goes through fastf1
           F1_USERNAME: ${{ secrets.F1_USERNAME }}
           F1_PASSWORD: ${{ secrets.F1_PASSWORD }}
         run: |
