@@ -184,7 +184,9 @@ how it's wired:
   also keeps a running history of each fit's regret metrics and refuses to
   ship one that comes in far worse than the recent trend.
 - `.github/workflows/ci.yml` runs the backend (`ruff`, `pytest`) and
-  frontend (`tsc`, `vitest`, `npm run build`) checks on every push and PR.
+  frontend (`tsc`, `vitest`, `npm run build`) checks on pushes to `main` and
+  on pull requests. a push to a side branch runs nothing, so open a pull
+  request to get the checks before merging.
 
 the free Render plan spins down after inactivity, so the first request
 after a while can take 30-60 seconds to wake back up.
