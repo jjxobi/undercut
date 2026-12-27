@@ -433,7 +433,9 @@ def test_laps_frame_carries_the_sector_times_circuit_variants_needs():
 
     for column in ("Sector1Time", "Sector2Time", "Sector3Time"):
         assert column in frame.columns
-        assert frame[column].dtype == "timedelta64[ns]"
+        # resolution varies by pandas version; circuit_variants only needs
+        # .dt.total_seconds() to work, which any timedelta resolution supports
+        assert frame[column].dtype.kind == "m"
 
 
 def test_lap_columns_cover_every_sector_time_column_circuit_variants_needs():
